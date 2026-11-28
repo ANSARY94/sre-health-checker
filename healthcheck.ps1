@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$InputPath = "./urls.txt",          # Path to the input file containing one URL per line
     [string]$CsvOut = "./out/results.csv",      # Output path for the CSV report
@@ -372,14 +372,14 @@ foreach ($rawUrl in $urls) {
 $results |
     Select-Object `
         @{Name = "URL"; Expression = { $_.Url } },
-        @{Name = "IP"; Expression = { $_.IpAddress } },
+        @{Name = "IP"; Expression = { ($_.IpAddress -split ", ")[0] } },
         @{Name = "HTTP"; Expression = { $_.HttpStatus } },
         @{Name = "Time(ms)"; Expression = { $_.ResponseTimeMs } },
         @{Name = "CertExpiry"; Expression = { $_.CertExpiryDate } },
         @{Name = "DaysLeft"; Expression = { $_.DaysUntilExpiry } },
         @{Name = "Status"; Expression = { $_.Status } },
         @{Name = "Reason"; Expression = { $_.Reason } } |
-    Format-Table -AutoSize
+    Format-Table -AutoSize -Wrap
 
 # --- Step 4: Ensure output directories exist and save both CSV and JSON ---
 foreach ($outPath in @($CsvOut, $JsonOut)) {
@@ -405,3 +405,4 @@ elseif ($results | Where-Object { $_.Status -eq "WARNING" }) {
 else {
     exit 0
 }
+
