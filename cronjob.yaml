@@ -1,0 +1,46 @@
+﻿apiVersion: batch/v1                  # Kubernetes API version that defines CronJob objects
+kind: CronJob                         # This object is a scheduled job (like a cron entry)
+metadata:
+  name: sre-health-checker            # Name you will see in kubectl get cronjob
+spec:
+  schedule: "*/15 * * * *"            # Run every 15 minutes (standard cron format)
+  concurrencyPolicy: Forbid           # If the previous run is still going, skip the new one
+  successfulJobsHistoryLimit: 3       # Keep the last 3 successful runs for viewing logs
+  failedJobsHistoryLimit: 5           # Keep the last 5 failed runs so alerts can be inspected
+  jobTemplate:                        # Blueprint for each run the schedule creates
+    spec:
+      backoffLimit: 0                 # Never retry a failed run (exit 1/2 is an alert, not a crash)
+      activeDeadlineSeconds: 600      # Kill the run after 10 minutes if it hangs
+      template:                       # Blueprint for the pod that does the work
+        spec:
+          restartPolicy: Never        # Do not restart the container when it exits
+          securityContext:            # Security settings for the whole pod
+            runAsNonRoot: true        # Refuse to start if the container would run as root
+            runAsUser: 10001          # Run as user ID 10001 (the "checker" user from the Dockerfile)
+          containers:                 # List of containers in the pod
+            - name: healthcheck       # Name of this container
+              image: sre-health-checker:1.0   # Image to run (the one built with docker build)
+              imagePullPolicy: IfNotPresent   # Use the local image if it exists, only pull if missing
+              args:                   # Arguments given to the script (replace the Dockerfile CMD)
+                - "-CsvOut"           # Option name: where to save the CSV report
+                - "/tmp/out/results.csv"    # CSV report location inside the container
+                - "-JsonOut"          # Option name: where to save the JSON report
+                - "/tmp/out/results.json"   # JSON report location inside the container
+              securityContext:        # Security settings for this container
+                allowPrivilegeEscalation: false   # Process cannot gain more privileges than it started with
+                readOnlyRootFilesystem: true      # Container's files cannot be modified (only mounted /tmp)
+                capabilities:         # Linux special permissions
+                  drop: ["ALL"]       # Remove all of them, the script needs none
+              resources:              # CPU and memory sizing
+                requests:             # Amount Kubernetes reserves for scheduling
+                  cpu: 100m           # Reserve 0.1 of a CPU core
+                  memory: 128Mi       # Reserve 128 MiB of memory
+                limits:               # Maximum the container may use
+                  cpu: 500m           # Never use more than half a CPU core
+                  memory: 256Mi       # Killed if it goes over 256 MiB of memory
+              volumeMounts:           # Attach storage into the container
+                - name: tmp           # Which volume to attach (defined below)
+                  mountPath: /tmp     # Show it at /tmp, the only writable folder
+          volumes:                    # Storage available to the pod
+            - name: tmp               # Name of this volume, matches the mount above
+              emptyDir: {}            # Empty temporary folder, deleted when the pod ends
