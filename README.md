@@ -101,6 +101,7 @@ Overall exit code for this list: `2`.
 * **Per-URL isolation:** every URL is wrapped in its own error handling, so one failure never stops the run.
 * **Plain data objects:** one result object per URL feeds the table, the CSV, the JSON and the exit code, so all outputs always agree.
 * **Simple and sequential:** easy to read and explain; speed is not critical for 10 URLs.
+* **TCP connect timeout:** `TcpClient.Connect()` has no timeout of its own, so the TLS check uses `ConnectAsync` with the same `-TimeoutSec` limit. An unreachable host can no longer stall the run.
 
 ## Assumptions and Decisions for Cases the Rules Do Not Cover
 
@@ -123,6 +124,7 @@ Overall exit code for this list: `2`.
 * Response time includes redirects and connection setup, not only server processing time.
 * The DNS timeout (5 s) is fixed, not a parameter.
 * The checker reports problems but does not send notifications itself (the CronJob/Job status or a webhook would be needed for that).
+* The public test hosts (for example `badssl.com`) occasionally accept connections slowly or not at all; the TLS check then reports `TLS inspection failed: TCP connect timed out`. Re-running the script normally clears it.
 
 ## Observations on the Public Test Sites
 
@@ -155,4 +157,3 @@ kubectl logs job/manual-test-1
 ```
 
 With kind or minikube, load the image first (`kind load docker-image sre-health-checker:1.0` or `minikube image load sre-health-checker:1.0`).
-

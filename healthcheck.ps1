@@ -1,4 +1,5 @@
-﻿[CmdletBinding()]
+﻿#Requires -Version 7.0
+[CmdletBinding()]
 param(
     [string]$InputPath = "./urls.txt",          # Path to the input file containing one URL per line
     [string]$CsvOut = "./out/results.csv",      # Output path for the CSV report
@@ -157,8 +158,10 @@ function Get-TlsCertificateInfo {
 
     try {
         # 1. Open TCP connection to target host and port
-        $tcpClient.Connect($HostName, $Port)
-
+        $connectTask = $tcpClient.ConnectAsync($HostName, $Port)
+        if (-not $connectTask.Wait($TimeoutMs)) {
+            throw "TCP connect timed out after $TimeoutMs ms"
+        }
         # 2. Authenticate TLS client stream with SNI ($HostName)
         $sslStream = [System.Net.Security.SslStream]::new($tcpClient.GetStream(), $false, $callback)
         $sslStream.AuthenticateAsClient($HostName)
@@ -224,7 +227,7 @@ function Get-TlsCertificateInfo {
             DaysUntilExpiry = $null
             Issuer          = "N/A"
             IsValid         = $false
-            IssueDetail     = "TLS inspection failed"
+            IssueDetail     = "TLS inspection failed: $($_.Exception.Message)"
         }
     }
     finally {
