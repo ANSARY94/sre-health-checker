@@ -40,6 +40,7 @@ pwsh ./healthcheck.ps1 -InputPath ./urls.txt -TimeoutSec 15 -WarnDays 14 -WarnLa
 | `-TimeoutSec` | `10` | Timeout for the HTTP request and the TLS connect/handshake |
 | `-WarnDays` | `30` | A valid certificate expiring within this many days = WARNING |
 | `-WarnLatencySec` | `2.0` | Response time above this = WARNING |
+| `-WebhookUrl` | *(empty)* or env var `WEBHOOK_URL` | Optional. When set, a JSON `POST` is sent if at least one result is `CRITICAL` |
 
 ## What Is Checked
 
@@ -64,6 +65,25 @@ If a URL has several problems, all reasons are listed (separated by `; `) and th
 | `0` | All URLs are `OK` |
 | `1` | Worst result is `WARNING` |
 | `2` | Any result is `CRITICAL`, **or** the input file is missing/empty (a clear message is printed to stderr, no crash) |
+
+## Webhook Notification (optional)
+
+If `-WebhookUrl` (or the `WEBHOOK_URL` environment variable) is set and at least one URL is `CRITICAL`, the script sends one JSON `POST` after the reports are saved:
+
+```powershell
+pwsh ./healthcheck.ps1 -WebhookUrl "https://webhook.site/<your-unique-id>"
+```
+
+```json
+{
+  "text": "Health check: 5 of 10 URL(s) CRITICAL",
+  "timestamp": "2026-11-30T12:00:00.0000000Z",
+  "host": "MY-PC",
+  "critical": [ { "url": "https://expired.badssl.com", "reason": "Certificate expired" } ]
+}
+```
+
+`WARNING` results do not notify. A failed notification is written to stderr and never changes the reports or the exit code. Treat the webhook URL as a secret: do not commit it. In Kubernetes it should be supplied from a Secret as the `WEBHOOK_URL` environment variable (not configured in `cronjob.yaml` yet).
 
 ## Output
 
@@ -102,6 +122,7 @@ Overall exit code for this list: `2`.
 * **Plain data objects:** one result object per URL feeds the table, the CSV, the JSON and the exit code, so all outputs always agree.
 * **Simple and sequential:** easy to read and explain; speed is not critical for 10 URLs.
 * **TCP connect timeout:** `TcpClient.Connect()` has no timeout of its own, so the TLS check uses `ConnectAsync` with the same `-TimeoutSec` limit. An unreachable host can no longer stall the run.
+* **Webhook is optional and non-blocking:** notifications run after the reports are written, only for `CRITICAL`, and a failed send is logged but never changes the exit code.
 
 ## Assumptions and Decisions for Cases the Rules Do Not Cover
 
@@ -123,8 +144,8 @@ Overall exit code for this list: `2`.
 * Only a `GET` on the given URL is performed (no content checks, no authentication, no proxy settings).
 * Response time includes redirects and connection setup, not only server processing time.
 * The DNS timeout (5 s) is fixed, not a parameter.
-* The checker reports problems but does not send notifications itself (the CronJob/Job status or a webhook would be needed for that).
 * The public test hosts (for example `badssl.com`) occasionally accept connections slowly or not at all; the TLS check then reports `TLS inspection failed: TCP connect timed out`. Re-running the script normally clears it.
+* Notifications go to a single webhook and only for `CRITICAL` results. There is no retry, and a failed send is only logged to stderr.
 
 ## Observations on the Public Test Sites
 
@@ -144,6 +165,7 @@ docker run --rm sre-health-checker:1.0; $LASTEXITCODE
 ```
 
 The image uses `mcr.microsoft.com/powershell`, runs as a non-root user, and writes reports to `/tmp/out`. An exit code of `1` or `2` is the alert signal, not a crash.
+Rebuild the image after changing `healthcheck.ps1` so it includes the latest script.
 
 ## Kubernetes CronJob (optional)
 

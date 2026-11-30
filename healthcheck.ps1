@@ -6,7 +6,8 @@ param(
     [string]$JsonOut = "./out/results.json",    # Output path for the JSON report
     [int]$TimeoutSec = 10,                      # Maximum seconds to wait for HTTP/TLS connections (requirement: 10s)
     [int]$WarnDays = 30,                        # Threshold in days to flag an expiring certificate as WARNING
-    [double]$WarnLatencySec = 2.0               # Threshold in seconds to flag slow HTTP responses as WARNING
+    [double]$WarnLatencySec = 2.0,              # Threshold in seconds to flag slow HTTP responses as WARNING
+    [string]$WebhookUrl = $env:WEBHOOK_URL      # Optional: POST a JSON notification here when any result is CRITICAL
 )
 
 # Enforce strict variable/property checks and stop on unhandled script errors
@@ -384,7 +385,7 @@ $results |
         @{Name = "Reason"; Expression = { $_.Reason } } |
     Format-Table -AutoSize -Wrap
 
-# --- Step 4: Ensure output directories exist and save both CSV and JSON ---
+# --- Step 4a: Ensure output directories exist and save both CSV and JSON ---
 foreach ($outPath in @($CsvOut, $JsonOut)) {
     $parentDir = Split-Path -Path $outPath -Parent
     if (-not [string]::IsNullOrWhiteSpace($parentDir) -and -not (Test-Path -LiteralPath $parentDir)) {
@@ -397,6 +398,34 @@ $results | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $JsonOut -Encoding
 
 Write-Host "Saved CSV report to:  $CsvOut"
 Write-Host "Saved JSON report to: $JsonOut"
+# --- Step 4b: Optional webhook notification (only when at least one result is CRITICAL) ---
+$criticalResults = @($results | Where-Object { $_.Status -eq "CRITICAL" })
+
+if ($criticalResults.Count -gt 0 -and -not [string]::IsNullOrWhiteSpace($WebhookUrl)) {
+    $webhookUri = $null
+    $webhookOk = [Uri]::TryCreate($WebhookUrl, [UriKind]::Absolute, [ref]$webhookUri) -and ($webhookUri.Scheme -in @("http", "https"))
+
+    if (-not $webhookOk) {
+        [Console]::Error.WriteLine("Webhook URL is not a valid http/https URL; notification skipped.")
+    }
+    else {
+        try {
+            $payload = [ordered]@{
+                text      = "Health check: $($criticalResults.Count) of $($results.Count) URL(s) CRITICAL"
+                timestamp = (Get-Date).ToUniversalTime().ToString("o")
+                host      = [Environment]::MachineName
+                critical  = @($criticalResults | ForEach-Object { [ordered]@{ url = $_.Url; reason = $_.Reason } })
+            } | ConvertTo-Json -Depth 4
+
+            Invoke-RestMethod -Uri $webhookUri -Method Post -Body $payload -ContentType "application/json" -TimeoutSec $TimeoutSec | Out-Null
+            Write-Host "Webhook notification sent ($($criticalResults.Count) CRITICAL)."
+        }
+        catch {
+            # A failed notification must never change the report or the exit code
+            [Console]::Error.WriteLine("Webhook notification failed: $($_.Exception.Message)")
+        }
+    }
+}
 
 # --- Step 5: Exit with status-based exit code (0 = all OK, 1 = worst is WARNING, 2 = any CRITICAL) ---
 if ($results | Where-Object { $_.Status -eq "CRITICAL" }) {
